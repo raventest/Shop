@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Custom Shop POS Scanner</title>
+    <!-- Include the open-source HTML5 QR/Barcode Scanner library -->
+    <script src="https://unpkg.com/html5-qrcode"></script>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f4f6f9;
+            margin: 0;
+            padding: 20px;
+            color: #333;
+        }
+        .container {
+            max-width: 800px;
+            margin: 0 auto;
+            background: white;
+            padding: 20px;
+            border-radius: 12px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.05);
+        }
+        h1, h2 {
+            text-align: center;
+            color: #2c3e50;
+            margin-top: 0;
+        }
+        .mode-toggle {
+            display: flex;
+            justify-content: center;
+            margin-bottom: 20px;
+        }
+        .btn {
+            padding: 12px 24px;
+            font-size: 16px;
+            font-weight: bold;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        .btn-primary { background-color: #3498db; color: white; }
+        .btn-success { background-color: #2ecc71; color: white; width: 100%; margin-top: 10px; }
+        .btn-mode { background-color: #e2e8f0; color: #4a5568; margin: 0 5px; }
+        .btn-active { background-color: #2c3e50; color: white; }
+        
+        #reader {
+            width: 100%;
+            max-width: 450px;
+            margin: 0 auto 20px auto;
+            border-radius: 8px;
+            overflow: hidden;
+            border: 2px solid #e2e8f0;
+        }
+        
+        .panel { display: none; }
+        .panel.active { display: block; }
+
+        /* Form styling */
+        .form-group {
+            margin-bottom: 15px;
+        }
+        label {
+            display: block;
+            margin-bottom: 5px;
+            font-weight: 600;
+        }
+        input {
+            width: 100%;
+            padding: 10px;
+            box-sizing: border-box;
+            border: 1px solid #cbd5e1;
+            border-radius: 6px;
+            font-size: 16px;
+        }
+
+        /* Cart/Table Styling */
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 15px;
+        }
+        th, td {
+            padding: 12px;
+            text-align: left;
+            border-bottom: 1px solid #e2e8f0;
+        }
+        th { background-color: #f8fafc; }
+        .total-section {
+            text-align: right;
+            font-size: 22px;
+            font-weight: bold;
+            margin-top: 20px;
+            color: #2c3e50;
+        }
+        .status-msg {
+            text-align: center;
+            font-weight: bold;
+            padding: 10px;
+            margin-bottom: 15px;
+            border-radius: 6px;
+        }
+        .success { background-color: #def7ec; color: #03543f; }
+        .error { background-color: #fde8e8; color: #9b1c1c; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>🏪 My Shop POS</h1>
+    
+    <!-- Mode Switcher -->
+    <div class="mode-toggle">
+        <button id="btnSellMode" class="btn btn-mode btn-active" onclick="switchMode('sell')">🛒 Scanner / Checkout Mode</button>
+        <button id="btnAdminMode" class="btn btn-mode" onclick="switchMode('admin')">⚙️ Admin Mode (Add Prices)</button>
+    </div>
+
+    <!-- Live Camera Scanner Container -->
+    <div id="reader"></div>
+    <div id="statusMsg" class="status-msg" style="display: none;"></div>
+
+    <!-- PANEL 1: SCANNER / CHECKOUT MODE -->
+    <div id="sellPanel" class="panel active">
+        <h2>Current Cart</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th>Item</th>
+                    <th>Qty</th>
+                    <th>Price</th>
+                    <th>Total</th>
+                </tr>
+            </thead>
+            <tbody id="cartTableBody">
+                <!-- Scanned items will appear here -->
+            </tbody>
+        </table>
+        <div class="total-section">
+            Total: $<span id="cartTotal">0.00</span>
+        </div>
+        <button class="btn btn-success" onclick="clearCart()" style="background-color: #e74c3c;">Clear / Next Customer</button>
+    </div>
+
+    <!-- PANEL 2: ADMIN MODE (ADD/EDIT PRODUCTS) -->
+    <div id="adminPanel" class="panel">
+        <h2>Inventory Admin Panel</h2>
+        <div class="form-group">
+            <label for="scannedBarcode">Scanned Barcode</label>
+            <input type="text" id="scannedBarcode" placeholder="Scan an item or type barcode manually">
+        </div>
+        <div class="form-group">
+            <label for="prodName">Product Name</label>
+            <input type="text" id="prodName" placeholder="e.g., Coca Cola 500ml">
+        </div>
+        <div class="form-group">
+            <label for="prodPrice">Price ($)</label>
+            <input type="number" id="prodPrice" step="0.01" placeholder="0.00">
+        </div>
+        <button class="btn btn-success" onclick="saveProduct()">💾 Save Product to Database</button>
+    </div>
+</div>
+
+<script>
+    // Load existing database from local storage, or start fresh if empty
+    let productDatabase = JSON.parse(localStorage.getItem('shop_products')) || {};
+    let currentCart = [];
+    let currentMode = 'sell'; // 'sell' or 'admin'
+    let html5QrcodeScanner;
+
+    // Initialize Barcode Scanner
+    function initScanner() {
+        html5QrcodeScanner = new Html5QrcodeScanner("reader", { 
+            fps: 10, 
+            qrbox: { width: 300, height: 150 }, // Aspect ratio shaped for standard barcodes
+            experimentalFeatures: { useBarCodeDetectorIfSupported: true }
+        });
+        html5QrcodeScanner.render(onScanSuccess);
+    }
+
+    // Triggered instantly when a barcode is detected
+    function onScanSuccess(decodedText, decodedResult) {
+        // Play a quick beep sound effect if desired (optional)
+        showStatus(`Scanned: ${decodedText}`, 'success');
+
+        if (currentMode === 'sell') {
+            handleCheckoutScan(decodedText);
+        } else {
+            handleAdminScan(decodedText);
+        }
+    }
+
+    // Process scanning in Checkout Mode
+    function handleCheckoutScan(barcode) {
+        const product = productDatabase[barcode];
+        if (product) {
+            // Check if item is already in cart
+            const existingItem = currentCart.find(item => item.barcode === barcode);
+            if (existingItem) {
+                existingItem.qty += 1;
+            } else {
+                currentCart.push({
+                    barcode: barcode,
+                    name: product.name,
+                    price: parseFloat(product.price),
+                    qty: 1
+                });
+            }
+            updateCartUI();
+        } else {
+            showStatus(`Product not found! Switch to Admin Mode to add barcode: ${barcode}`, 'error');
+        }
+    }
+
+    // Process scanning in Admin Mode
+    function handleAdminScan(barcode) {
+        document.getElementById('scannedBarcode').value = barcode;
+        // If product already exists, fill in the fields to allow editing
+        if (productDatabase[barcode]) {
+            document.getElementById('prodName').value = productDatabase[barcode].name;
+            document.getElementById('prodPrice').value = productDatabase[barcode].price;
+            showStatus(`Editing existing product: ${productDatabase[barcode].name}`, 'success');
+        } else {
+            document.getElementById('prodName').value = '';
+            document.getElementById('prodPrice').value = '';
+            showStatus(`New item detected! Enter details below.`, 'success');
+        }
+    }
+
+    // Save/Update product in local database
+    function saveProduct() {
+        const barcode = document.getElementById('scannedBarcode').value.trim();
+        const name = document.getElementById('prodName').value.trim();
+        const price = document.getElementById('prodPrice').value.trim();
+
+        if (!barcode || !name || !price) {
+            alert('Please fill out all fields or scan a barcode first.');
+            return;
+        }
+
+        productDatabase[barcode] = {
+            name: name,
+            price: parseFloat(price).toFixed(2)
+        };
+
+        // Save to browser memory
+        localStorage.setItem('shop_products', JSON.stringify(productDatabase));
+        showStatus(`Successfully saved: ${name} ($${price})`, 'success');
+
+        // Reset form inputs
+        document.getElementById('scannedBarcode').value = '';
+        document.getElementById('prodName').value = '';
+        document.getElementById('prodPrice').value = '';
+    }
+
+    // Update Cart View and Calculate Totals
+    function updateCartUI() {
+        const tbody = document.getElementById('cartTableBody');
+        tbody.innerHTML = '';
+        let grandTotal = 0;
+
+        currentCart.forEach(item => {
+            const itemTotal = item.price * item.qty;
+            grandTotal += itemTotal;
+
+            const row = `<tr>
+                <td>${item.name}</td>
+                <td>${item.qty}</td>
+                <td>$${item.price.toFixed(2)}</td>
+                <td>$${itemTotal.toFixed(2)}</td>
+            </tr>`;
+            tbody.innerHTML += row;
+        });
+
+        document.getElementById('cartTotal').innerText = grandTotal.toFixed(2);
+    }
+
+    function clearCart() {
+        currentCart = [];
+        updateCartUI();
+        showStatus('Cart cleared.', 'success');
+    }
+
+    // Switch between Sell and Admin layouts
+    function switchMode(mode) {
+        currentMode = mode;
+        document.getElementById('sellPanel').classList.remove('active');
+        document.getElementById('adminPanel').classList.remove('active');
+        document.getElementById('btnSellMode').classList.remove('btn-active');
+        document.getElementById('btnAdminMode').classList.remove('btn-active');
+
+        if (mode === 'sell') {
+            document.getElementById('sellPanel').classList.add('active');
+            document.getElementById('btnSellMode').classList.add('btn-active');
+        } else {
+            document.getElementById('adminPanel').classList.add('active');
+            document.getElementById('btnAdminMode').classList.add('btn-active');
+        }
+    }
+
+    // Helper to display visual scanner updates
+    function showStatus(msg, type) {
+        const msgEl = document.getElementById('statusMsg');
+        msgEl.innerText = msg;
+        msgEl.className = `status-msg ${type}`;
+        msgEl.style.display = 'block';
+    }
+
+    // Start scanner on load
+    window.onload = initScanner;
+</script>
+
+</body>
+</html>
